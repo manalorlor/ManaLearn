@@ -1,0 +1,6 @@
+{
+  "name": "MANATECH LearnAI",
+  "description": "An AI-powered Learning Management System for Microsoft Office, programming, computer literacy, and emerging technology. Learn. Practice. Create. Innovate.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
