@@ -67,6 +67,7 @@ export const VoiceLearningView: React.FC = () => {
     setLastVisitedLesson,
     toggleLessonBookmark,
     markAiInteraction,
+    showToast,
   } = useLms();
 
   const activeCourse = courses.find((c) => c.id === selectedCourseId) || courses[0];
@@ -436,7 +437,9 @@ export const VoiceLearningView: React.FC = () => {
       pacer.stop();
       setTranscriptLog((prev) => prev.filter((item) => !(item.id === replyId && !item.text.trim())));
       if (!controller.signal.aborted) {
-        setError(err instanceof Error ? err.message : 'Unable to process voice command.');
+        const msg = err instanceof Error ? err.message : 'Unable to process voice command.';
+        setError(msg);
+        showToast('error', 'Voice Assistant Error', msg);
       }
     } finally {
       pacer.stop();
@@ -450,7 +453,9 @@ export const VoiceLearningView: React.FC = () => {
     setError('');
     setInterimTranscript('');
     if (!speechSupported) {
-      setError('Live browser speech recognition is unavailable here. Use the command input or quick commands.');
+      const msg = 'Live browser speech recognition is unavailable here. Use the command input or quick commands.';
+      setError(msg);
+      showToast('error', 'Speech Recognition Unavailable', msg);
       return;
     }
 
@@ -478,7 +483,9 @@ export const VoiceLearningView: React.FC = () => {
       setListening(false);
       setInterimTranscript('');
       if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
-        setError(`Microphone notice: ${ev.error || 'Permission denied or unavailable'}. You can type commands anytime.`);
+        const msg = `Microphone notice: ${ev.error || 'Permission denied or unavailable'}. You can type commands anytime.`;
+        setError(msg);
+        showToast('error', 'Microphone Error', msg);
       }
     };
     rec.onresult = (ev: any) => {

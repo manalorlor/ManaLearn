@@ -13,9 +13,11 @@ export const CommunityView: React.FC = () => {
     loadDiscussionReplies,
     deleteDiscussionPost,
     firebaseUser,
-    signInWithGoogle,
+    authReady,
+    openAuthModal,
     profile,
     activeRoleView,
+    showToast,
   } = useLms();
 
   const [title, setTitle] = useState('');
@@ -33,13 +35,20 @@ export const CommunityView: React.FC = () => {
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser) {
-      await signInWithGoogle();
+      if (authReady) openAuthModal('signup');
       return;
     }
-    if (!title.trim() || !body.trim()) return;
-    await createDiscussionPost(courseId, title.trim(), body.trim(), category);
-    setTitle('');
-    setBody('');
+    if (!title.trim() || !body.trim()) {
+      showToast('error', 'Missing Fields', 'Please enter a thread title and description.');
+      return;
+    }
+    try {
+      await createDiscussionPost(courseId, title.trim(), body.trim(), category);
+      setTitle('');
+      setBody('');
+    } catch {
+      // error toast handled in LmsContext
+    }
   };
 
   const toggleExpandPost = async (postId: string) => {
@@ -48,21 +57,32 @@ export const CommunityView: React.FC = () => {
       return;
     }
     setExpandedPostId(postId);
-    const loaded = await loadDiscussionReplies(postId);
-    setRepliesMap((prev) => ({ ...prev, [postId]: loaded }));
+    try {
+      const loaded = await loadDiscussionReplies(postId);
+      setRepliesMap((prev) => ({ ...prev, [postId]: loaded }));
+    } catch {
+      // error toast handled in LmsContext
+    }
   };
 
   const handleReply = async (e: React.FormEvent, postId: string) => {
     e.preventDefault();
     if (!firebaseUser) {
-      await signInWithGoogle();
+      if (authReady) openAuthModal('signup');
       return;
     }
-    if (!replyText.trim()) return;
-    await addDiscussionReply(postId, replyText.trim());
-    setReplyText('');
-    const loaded = await loadDiscussionReplies(postId);
-    setRepliesMap((prev) => ({ ...prev, [postId]: loaded }));
+    if (!replyText.trim()) {
+      showToast('error', 'Empty Reply', 'Please write a reply before posting.');
+      return;
+    }
+    try {
+      await addDiscussionReply(postId, replyText.trim());
+      setReplyText('');
+      const loaded = await loadDiscussionReplies(postId);
+      setRepliesMap((prev) => ({ ...prev, [postId]: loaded }));
+    } catch {
+      // error toast handled in LmsContext
+    }
   };
 
   const visiblePosts = discussions.filter(
@@ -154,11 +174,17 @@ export const CommunityView: React.FC = () => {
               className="w-full p-3 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg"
             />
           </div>
+          {firebaseUser && (
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Posting as <span className="font-semibold text-slate-800 dark:text-slate-200">{profile?.displayName || firebaseUser.displayName || 'Learner'}</span>
+            </div>
+          )}
           <button
             type="submit"
-            className="w-full py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg"
+            disabled={!authReady}
+            className="w-full py-2 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg"
           >
-            {firebaseUser ? 'Post Thread' : 'Sign In to Post'}
+            {!authReady ? 'Checking session...' : firebaseUser ? 'Post Thread' : 'Sign In to Post'}
           </button>
         </form>
 
@@ -209,7 +235,7 @@ export const CommunityView: React.FC = () => {
                     </div>
                     {(canModerate || post.authorId === firebaseUser?.uid) && (
                       <button
-                        onClick={() => deleteDiscussionPost(post.id)}
+                        onClick={() => void deleteDiscussionPost(post.id).catch(() => {})}
                         title="Delete post"
                         className="p-1.5 text-slate-400 hover:text-red-600"
                       >

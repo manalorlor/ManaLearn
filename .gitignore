@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+firebase-applet-config.json
+DRAFT_firestore.rules
+security_spec.md
+firestore.rules.test.ts
+*.pem
+*.key
+

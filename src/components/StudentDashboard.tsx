@@ -37,6 +37,7 @@ export const StudentDashboard: React.FC = () => {
     setSelectedLessonId,
     enrollInCourse,
     markAiInteraction,
+    showToast,
   } = useLms();
 
   const [aiInsight, setAiInsight] = useState<string>('');
@@ -85,8 +86,11 @@ export const StudentDashboard: React.FC = () => {
       setAiInsight(data.adaptiveInsight || '');
       setAiRecs(data.recommendations || []);
       markAiInteraction();
+      showToast('success', 'AI Recommendations Ready', 'Personalized learning path updated.');
     } catch (err) {
-      setRecsError(err instanceof Error ? err.message : 'Could not fetch AI recommendations.');
+      const msg = err instanceof Error ? err.message : 'Could not fetch AI recommendations.';
+      setRecsError(msg);
+      showToast('error', 'Recommendation Error', msg);
     } finally {
       setLoadingRecs(false);
     }

@@ -5,7 +5,7 @@ import { generateAiQuiz } from '../services/aiService';
 import { DifficultyLevel, Quiz, QuizQuestion } from '../types/lms';
 
 export const AssessmentsView: React.FC = () => {
-  const { quizAttempts, recordQuizAttempt, firebaseUser, markAiInteraction } = useLms();
+  const { quizAttempts, recordQuizAttempt, firebaseUser, markAiInteraction, showToast } = useLms();
 
   const [quizzes, setQuizzes] = useState<Quiz[]>(BUILTIN_QUIZZES);
   const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
@@ -73,9 +73,12 @@ export const AssessmentsView: React.FC = () => {
       };
       setQuizzes((prev) => [newQuiz, ...prev]);
       markAiInteraction();
+      showToast('success', 'AI Practice Quiz Ready', newQuiz.title);
       startQuiz(newQuiz);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Unable to generate AI quiz.');
+      const msg = err instanceof Error ? err.message : 'Unable to generate AI quiz.';
+      setAiError(msg);
+      showToast('error', 'Quiz Generation Failed', msg);
     } finally {
       setAiLoading(false);
     }
@@ -98,12 +101,22 @@ export const AssessmentsView: React.FC = () => {
     const score = computeScore();
     const passed = score >= activeQuiz.passMarkPercent;
     if (firebaseUser) {
-      await recordQuizAttempt(
-        activeQuiz.id,
-        activeQuiz.courseId,
-        score,
-        passed,
-        questions.length
+      try {
+        await recordQuizAttempt(
+          activeQuiz.id,
+          activeQuiz.courseId,
+          score,
+          passed,
+          questions.length
+        );
+      } catch {
+        // error toast handled in LmsContext
+      }
+    } else {
+      showToast(
+        passed ? 'success' : 'error',
+        passed ? 'Quiz Passed!' : 'Review Recommended',
+        `Score: ${score}% (Sign in to save attempt history).`
       );
     }
   };

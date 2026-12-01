@@ -109,7 +109,7 @@ function evalCell(ref: string, grid: Record<string, string>, depth = 0): string 
 }
 
 export const OfficeLabsView: React.FC = () => {
-  const { markLabPractice, markAiInteraction } = useLms();
+  const { markLabPractice, markAiInteraction, showToast } = useLms();
   const [activeTab, setActiveTab] = useState<OfficeTab>('excel');
 
   // Excel State
@@ -176,13 +176,16 @@ export const OfficeLabsView: React.FC = () => {
       notes.push('Use an =IF(...) formula in F3 (for example =IF(E3>=240,"Merit","Pass")).');
     }
 
-    setExcelCheck({
-      score,
-      feedback:
-        score === 100
-          ? 'Excellent! All SUM totals and IF grading rules evaluate accurately.'
-          : notes.join(' '),
-    });
+    const feedback =
+      score === 100
+        ? 'Excellent! All SUM totals and IF grading rules evaluate accurately.'
+        : notes.join(' ');
+    setExcelCheck({ score, feedback });
+    showToast(
+      score === 100 ? 'success' : 'error',
+      score === 100 ? 'Excel Formulas Passed (100%)' : `Excel Check (${score}%)`,
+      feedback
+    );
   };
 
   const validateWordLab = () => {
@@ -198,13 +201,16 @@ export const OfficeLabsView: React.FC = () => {
     if (wordBody.trim().length >= 80) score += 25;
     else issues.push('Expand your executive summary body text to at least 80 characters.');
 
-    setWordCheck({
-      score,
-      feedback:
-        score === 100
-          ? 'Well structured! Your document uses proper Heading styles, Table of Contents, and clear layout.'
-          : issues.join(' '),
-    });
+    const feedback =
+      score === 100
+        ? 'Well structured! Your document uses proper Heading styles, Table of Contents, and clear layout.'
+        : issues.join(' ');
+    setWordCheck({ score, feedback });
+    showToast(
+      score === 100 ? 'success' : 'error',
+      score === 100 ? 'Word Structure Passed (100%)' : `Word Checklist (${score}%)`,
+      feedback
+    );
   };
 
   const validatePowerPointLab = () => {
@@ -221,13 +227,16 @@ export const OfficeLabsView: React.FC = () => {
     if (pptNotes.trim().length > 15) score += 20;
     else issues.push('Add Presenter View speaker notes so the slide stays uncluttered.');
 
-    setPptCheck({
-      score,
-      feedback:
-        score === 100
-          ? 'Strong visual storytelling! Concise slide bullets, clean Morph/Fade transition, and thoughtful Presenter View notes.'
-          : issues.join(' '),
-    });
+    const feedback =
+      score === 100
+        ? 'Strong visual storytelling! Concise slide bullets, clean Morph/Fade transition, and thoughtful Presenter View notes.'
+        : issues.join(' ');
+    setPptCheck({ score, feedback });
+    showToast(
+      score === 100 ? 'success' : 'error',
+      score === 100 ? 'Slide Design Passed (100%)' : `Slide Review (${score}%)`,
+      feedback
+    );
   };
 
   const requestAiCoaching = async () => {
@@ -258,8 +267,11 @@ export const OfficeLabsView: React.FC = () => {
       const res = await evaluateOfficeLab(payload);
       setAiCoaching(res.feedback);
       markAiInteraction();
+      showToast('success', 'AI Lab Feedback Ready');
     } catch (err) {
-      setAiCoaching(err instanceof Error ? err.message : 'Unable to fetch AI feedback.');
+      const msg = err instanceof Error ? err.message : 'Unable to fetch AI feedback.';
+      setAiCoaching(msg);
+      showToast('error', 'AI Coaching Failed', msg);
     } finally {
       setAiLoading(false);
     }

@@ -14,15 +14,34 @@ export class ErrorBoundary extends React.Component<
     this.state = { hasError: false, errorMessage: '' };
   }
 
+  static sanitizeUserMessage(rawMessage: string): string {
+    const trimmed = (rawMessage || '').trim();
+    if (!trimmed) {
+      return 'An unexpected application error occurred.';
+    }
+    const looksLikeInternalJson =
+      trimmed.startsWith('{') &&
+      (trimmed.includes('operationType') || trimmed.includes('authInfo') || trimmed.includes('providerInfo'));
+    const containsSensitivePattern =
+      /AIza[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._-]+|firebase-applet-config/i.test(trimmed);
+
+    if (looksLikeInternalJson || containsSensitivePattern) {
+      return 'We encountered a temporary workspace permissions or connection issue. Please reload or sign in again.';
+    }
+    return trimmed.length > 220
+      ? 'We encountered a temporary workspace issue. Please reload to continue.'
+      : trimmed;
+  }
+
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      errorMessage: error.message || 'An unexpected application error occurred.',
+      errorMessage: ErrorBoundary.sanitizeUserMessage(error.message || ''),
     };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error('MANATECH ErrorBoundary caught:', error, info);
+    console.error('ManaLearn ErrorBoundary:', error.name, info.componentStack ? '(layout captured)' : '');
   }
 
   render() {

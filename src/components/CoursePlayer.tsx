@@ -42,6 +42,7 @@ export const CoursePlayer: React.FC = () => {
     certificates,
     profile,
     markAiInteraction,
+    showToast,
   } = useLms();
 
   const course = useMemo(
@@ -116,9 +117,13 @@ export const CoursePlayer: React.FC = () => {
 
   const handleSaveNote = async () => {
     if (!activeLesson) return;
-    await saveLessonNote(course.id, activeLesson.id, personalNote);
-    setNoteStatus('Saved');
-    setTimeout(() => setNoteStatus(''), 2000);
+    try {
+      await saveLessonNote(course.id, activeLesson.id, personalNote);
+      setNoteStatus('Saved');
+      setTimeout(() => setNoteStatus(''), 2000);
+    } catch {
+      // error toast handled in LmsContext
+    }
   };
 
   const handleCheckPractice = () => {
@@ -126,12 +131,16 @@ export const CoursePlayer: React.FC = () => {
     const expected = (activeLesson.practice.expectedSubstring || '').toLowerCase().replace(/\s+/g, '');
     const userVal = practiceInput.toLowerCase().replace(/\s+/g, '');
     if (expected && userVal.includes(expected)) {
-      setPracticeFeedback({ ok: true, msg: 'Correct! Your answer matches the expected pattern.' });
+      const msg = 'Correct! Your answer matches the expected pattern.';
+      setPracticeFeedback({ ok: true, msg });
+      showToast('success', 'Practice Correct', msg);
     } else {
+      const msg = `Not quite yet. Hint: ${activeLesson.practice.expectedHint}`;
       setPracticeFeedback({
         ok: false,
-        msg: `Not quite yet. Hint: ${activeLesson.practice.expectedHint}`,
+        msg,
       });
+      showToast('error', 'Check Your Answer', `Hint: ${activeLesson.practice.expectedHint}`);
     }
   };
 
@@ -141,6 +150,7 @@ export const CoursePlayer: React.FC = () => {
     aiAbortRef.current?.abort();
     aiAbortRef.current = null;
     setAiLoading(false);
+    showToast('info', 'AI Generation Stopped');
   };
 
   const handleAiStudyHelper = async (action: 'summary' | 'revision_notes' | 'study_plan') => {
@@ -179,10 +189,13 @@ export const CoursePlayer: React.FC = () => {
       );
       pacer.flush();
       markAiInteraction();
+      showToast('success', 'AI Study Guide Ready', `Generated for ${activeLesson.title}.`);
     } catch (err) {
       pacer.stop();
       if (!controller.signal.aborted) {
-        setAiError(err instanceof Error ? err.message : 'Unable to reach ManaLearn AI.');
+        const msg = err instanceof Error ? err.message : 'Unable to reach ManaLearn AI.';
+        setAiError(msg);
+        showToast('error', 'ManaLearn AI Error', msg);
       }
     } finally {
       pacer.stop();
@@ -193,9 +206,13 @@ export const CoursePlayer: React.FC = () => {
   };
 
   const handleClaimCertificate = async () => {
-    const cert = await issueCertificate(course.id, course.title, course.instructorName);
-    if (cert) {
-      setActiveView('certificates');
+    try {
+      const cert = await issueCertificate(course.id, course.title, course.instructorName);
+      if (cert) {
+        setActiveView('certificates');
+      }
+    } catch {
+      // error toast handled in LmsContext
     }
   };
 
@@ -256,6 +273,15 @@ export const CoursePlayer: React.FC = () => {
     window.speechSynthesis.speak(utt);
   };
 
+  const handleDownloadPdf = (pdf: StudyNotePdfOptions) => {
+    try {
+      downloadPdfStudyNote(pdf);
+      showToast('success', 'PDF Note Downloaded', pdf.fileName);
+    } catch (err) {
+      showToast('error', 'PDF Download Failed', err instanceof Error ? err.message : 'Could not generate PDF.');
+    }
+  };
+
   const handleDownloadFullCoursePdf = () => {
     const compiledBody = course.modules
       .map((mod) => {
@@ -274,7 +300,7 @@ export const CoursePlayer: React.FC = () => {
       })
       .join('\n\n============================================================\n\n');
 
-    downloadPdfStudyNote({
+    handleDownloadPdf({
       title: `${course.title} — Complete Study Pack`,
       subtitle: `${course.modules.length} Modules · ${flatLessons.length} Lessons`,
       category: course.category,
@@ -508,7 +534,7 @@ export const CoursePlayer: React.FC = () => {
                 <div className="flex items-center gap-2">
                   {enrollment && (
                     <button
-                      onClick={() => toggleLessonBookmark(course.id, activeLesson.id)}
+                      onClick={() => void toggleLessonBookmark(course.id, activeLesson.id).catch(() => {})}
                       aria-label="Bookmark lesson"
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors ${
                         isBookmarked
@@ -521,7 +547,13 @@ export const CoursePlayer: React.FC = () => {
                     </button>
                   )}
                   <button
-                    onClick={() => toggleLessonComplete(course.id, activeLesson.id)}
+                    onClick={() => {
+                      if (!firebaseUser) {
+                        showToast('error', 'Sign In Required', 'Sign in with Google to save lesson completion.');
+                        return;
+                      }
+                      void toggleLessonComplete(course.id, activeLesson.id).catch(() => {});
+                    }}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                       isCompleted
                         ? 'bg-emerald-700 text-white'
@@ -566,7 +598,7 @@ export const CoursePlayer: React.FC = () => {
                       <span>{speakingLesson ? 'Stop Audio Narration' : 'Listen to Lesson Notes'}</span>
                     </button>
                     <button
-                      onClick={() => downloadPdfStudyNote(lessonTopicPdf)}
+                      onClick={() => handleDownloadPdf(lessonTopicPdf)}
                       className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold rounded-lg transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
@@ -687,7 +719,7 @@ export const CoursePlayer: React.FC = () => {
                           <span>Preview</span>
                         </button>
                         <button
-                          onClick={() => downloadPdfStudyNote(item.pdf)}
+                          onClick={() => handleDownloadPdf(item.pdf)}
                           className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-md"
                         >
                           <Download className="w-3.5 h-3.5" />
@@ -700,7 +732,10 @@ export const CoursePlayer: React.FC = () => {
                   {otherResources.map((res) => (
                     <button
                       key={res.id}
-                      onClick={() => downloadTextFile(res.fileName, res.content)}
+                      onClick={() => {
+                        downloadTextFile(res.fileName, res.content);
+                        showToast('success', 'Practice File Downloaded', res.fileName);
+                      }}
                       className="flex items-center justify-between gap-3 p-3.5 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -889,7 +924,7 @@ export const CoursePlayer: React.FC = () => {
                 Close
               </button>
               <button
-                onClick={() => downloadPdfStudyNote(previewPdf)}
+                onClick={() => handleDownloadPdf(previewPdf)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
               >
                 <Download className="w-3.5 h-3.5" />

@@ -16,12 +16,8 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isAdminToken() {
-      return isVerifiedUser() && request.auth.token.email == 'manassehlorlor@gmail.com';
-    }
-
     function isAdmin() {
-      return isAdminToken() || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      return isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function isInstructor() {
@@ -280,7 +276,7 @@ service cloud.firestore {
     // 1. Private User Profiles (PII isolated)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdminToken());
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isValidUserProfile(incoming())
@@ -288,7 +284,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (isOwner(userId) && (incoming().role == 'student' || isAdminToken())) ||
+          (isOwner(userId) && incoming().role == 'student') ||
           isAdmin()
         );
       allow update: if isVerifiedUser()
@@ -320,7 +316,7 @@ service cloud.firestore {
         && isValidPublicProfile(incoming())
         && incoming().uid == userId
         && incoming().updatedAt == request.time
-        && (isOwner(userId) && (incoming().role == 'student' || isAdminToken()) || isAdmin());
+        && (isOwner(userId) && incoming().role == 'student' || isAdmin());
       allow update: if isVerifiedUser()
         && isValidId(userId)
         && isValidPublicProfile(incoming())
@@ -342,7 +338,7 @@ service cloud.firestore {
     // 3. Role Markers
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdminToken();
+      allow list: if false;
       allow create: if isValidId(userId) && isAdmin() && isValidRoleMarker(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(userId) && isAdmin() && isValidRoleMarker(incoming());
       allow delete: if isValidId(userId) && isAdmin();
@@ -350,7 +346,7 @@ service cloud.firestore {
 
     match /instructors/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdminToken();
+      allow list: if false;
       allow create: if isValidId(userId) && isAdmin() && isValidRoleMarker(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(userId) && isAdmin() && isValidRoleMarker(incoming());
       allow delete: if isValidId(userId) && isAdmin();
@@ -359,7 +355,7 @@ service cloud.firestore {
     // 4. Custom Courses
     match /courses/{courseId} {
       allow get: if isValidId(courseId);
-      allow list: if resource.data.published == true || isAdminToken() || (isSignedIn() && resource.data.instructorId == request.auth.uid);
+      allow list: if resource.data.published == true || (isSignedIn() && resource.data.instructorId == request.auth.uid);
       allow create: if isValidId(courseId)
         && isInstructor()
         && isValidCourse(incoming())
@@ -389,7 +385,7 @@ service cloud.firestore {
     // 5. Enrollments
     match /enrollments/{enrollmentId} {
       allow get: if isValidCompositeId(enrollmentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdminToken());
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isVerifiedUser()
         && isValidCompositeId(enrollmentId)
         && isValidEnrollment(incoming())
@@ -420,7 +416,7 @@ service cloud.firestore {
     // 6. Lesson Notes
     match /lessonNotes/{noteId} {
       allow get: if isValidCompositeId(noteId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdminToken());
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isVerifiedUser()
         && isValidCompositeId(noteId)
         && isValidLessonNote(incoming())
@@ -443,7 +439,7 @@ service cloud.firestore {
     // 7. Quiz Attempts
     match /quizAttempts/{attemptId} {
       allow get: if isValidId(attemptId) && isSignedIn() && (existing().userId == request.auth.uid || isInstructor());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdminToken());
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isVerifiedUser()
         && isValidId(attemptId)
         && isValidQuizAttempt(incoming())
@@ -477,7 +473,7 @@ service cloud.firestore {
     // 9. Assignment Submissions (with Terminal State Locking)
     match /submissions/{submissionId} {
       allow get: if isValidId(submissionId) && isSignedIn() && (existing().userId == request.auth.uid || isInstructor());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdminToken());
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isVerifiedUser()
         && isValidId(submissionId)
         && isValidSubmission(incoming())
@@ -518,7 +514,7 @@ service cloud.firestore {
     // 10. Certificates (Publicly verifiable by certificateId)
     match /certificates/{certificateId} {
       allow get: if isValidId(certificateId);
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdminToken());
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isVerifiedUser()
         && isValidId(certificateId)
         && isValidCertificate(incoming())
@@ -581,7 +577,7 @@ service cloud.firestore {
     // 12. Notifications
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdminToken());
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isVerifiedUser()
         && isValidId(notificationId)
         && isValidNotification(incoming())
@@ -602,7 +598,7 @@ service cloud.firestore {
     // 13. Saved CodeLab Snippets
     match /codeSnippets/{snippetId} {
       allow get: if isValidId(snippetId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdminToken());
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isVerifiedUser()
         && isValidId(snippetId)
         && isValidCodeSnippet(incoming())

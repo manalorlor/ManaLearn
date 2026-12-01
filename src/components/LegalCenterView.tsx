@@ -34,11 +34,16 @@ export const LegalCenterView: React.FC<{ standalone?: boolean }> = ({ standalone
     darkMode,
     toggleDarkMode,
     firebaseUser,
-    signInWithGoogle,
+    authReady,
+    profile,
+    openAuthModal,
   } = useLms();
 
   const effectiveDate = 'November 26, 2026';
-  const contactEmail = 'manassehlorlor@gmail.com';
+  const contactEmail = 'privacy@manalearn.edu';
+  const displayName = profile?.displayName || firebaseUser?.displayName || 'My Profile';
+  const avatarUrl = profile?.photoURL || firebaseUser?.photoURL || undefined;
+  const userInitial = displayName.charAt(0).toUpperCase();
 
   const content = (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -560,22 +565,43 @@ export const LegalCenterView: React.FC<{ standalone?: boolean }> = ({ standalone
               <span>Course Library</span>
             </button>
             {firebaseUser ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('profile')}
+                  className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white"
+                >
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-6 h-6 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="w-6 h-6 rounded-full bg-blue-700 text-white text-[11px] font-bold flex items-center justify-center">
+                      {userInitial}
+                    </span>
+                  )}
+                  <span className="max-w-[120px] truncate">{displayName}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('dashboard')}
+                  className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold rounded-lg"
+                >
+                  Open Dashboard
+                </button>
+              </>
+            ) : authReady ? (
               <button
                 type="button"
-                onClick={() => setActiveView('dashboard')}
+                onClick={() => openAuthModal('signup')}
                 className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold rounded-lg"
               >
-                Open Dashboard
+                Get Started
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={signInWithGoogle}
-                className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold rounded-lg"
-              >
-                Sign In with Google
-              </button>
-            )}
+            ) : null}
           </div>
         </div>
       </header>

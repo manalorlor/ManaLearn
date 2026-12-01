@@ -1,5 +1,15 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  User,
+} from 'firebase/auth';
 import {
   collection,
   doc,
@@ -40,13 +50,89 @@ import {
   NotificationItem,
   PublicProfile,
   QuizAttempt,
+  ToastItem,
+  ToastType,
   UserProfile,
   UserRole,
 } from '../types/lms';
 import { generateSafeId } from '../utils/download';
 import { loadCookieConsent, loadUiPrefs, saveCookieConsent, saveUiPrefs } from '../utils/cookieConsent';
 
-const BOOTSTRAP_ADMIN_EMAIL = 'manassehlorlor@gmail.com';
+const BOOTSTRAP_ADMIN_EMAIL = (import.meta.env.VITE_BOOTSTRAP_ADMIN_EMAIL || '').trim().toLowerCase();
+
+export type AuthModalTab = 'signup' | 'signin';
+
+export interface SignUpWithEmailInput {
+  displayName: string;
+  email: string;
+  password: string;
+  preferredDifficulty?: DifficultyLevel;
+}
+
+export interface AuthActionResult {
+  ok: boolean;
+  needsVerification?: boolean;
+  error?: string;
+}
+
+function mapFirebaseAuthError(err: unknown): string {
+  const code = (err as { code?: string } | null)?.code || '';
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Try signing in instead.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password. Please check your details and try again.';
+    case 'auth/weak-password':
+      return 'Password is too weak. Use at least 8 characters with letters and numbers.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a few minutes and try again.';
+    case 'auth/operation-not-allowed':
+      return 'Email/Password sign-in is not yet enabled in Firebase Console. Use Google sign-in or enable Email/Password in Authentication settings.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Sign-in window was closed before finishing.';
+    case 'auth/popup-blocked':
+      return 'Pop-up was blocked by your browser. Please allow pop-ups or create an account with email.';
+    case 'auth/network-request-failed':
+      return 'Network error while connecting to authentication. Check your connection and retry.';
+    default:
+      return 'Could not complete authentication right now. Please try again.';
+  }
+}
+
+function getPendingPrefKey(uid: string): string {
+  return `manalearn_pref_diff_${uid}`;
+}
+
+function readPendingDifficulty(uid: string): DifficultyLevel {
+  try {
+    const val = sessionStorage.getItem(getPendingPrefKey(uid));
+    if (val === 'beginner' || val === 'intermediate' || val === 'advanced') return val;
+  } catch {
+    // ignore storage access issues
+  }
+  return 'beginner';
+}
+
+function savePendingDifficulty(uid: string, difficulty: DifficultyLevel): void {
+  try {
+    sessionStorage.setItem(getPendingPrefKey(uid), difficulty);
+  } catch {
+    // ignore storage access issues
+  }
+}
+
+function clearPendingDifficulty(uid: string): void {
+  try {
+    sessionStorage.removeItem(getPendingPrefKey(uid));
+  } catch {
+    // ignore storage access issues
+  }
+}
 
 interface LmsContextValue {
   firebaseUser: User | null;
@@ -73,9 +159,19 @@ interface LmsContextValue {
   toggleHighContrast: () => void;
   globalSearch: string;
   setGlobalSearch: (q: string) => void;
-  signInWithGoogle: () => Promise<void>;
+  authModalOpen: boolean;
+  authModalTab: AuthModalTab;
+  openAuthModal: (tab?: AuthModalTab) => void;
+  closeAuthModal: () => void;
+  signInWithGoogle: () => Promise<AuthActionResult>;
+  signUpWithEmail: (input: SignUpWithEmailInput) => Promise<AuthActionResult>;
+  signInWithEmail: (email: string, password: string) => Promise<AuthActionResult>;
+  sendPasswordReset: (email: string) => Promise<AuthActionResult>;
+  resendVerificationEmail: () => Promise<boolean>;
+  refreshVerificationStatus: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   authError: string;
+  setAuthError: (msg: string) => void;
   courses: Course[];
   enrollments: Enrollment[];
   quizAttempts: QuizAttempt[];
@@ -125,6 +221,9 @@ interface LmsContextValue {
   assignUserRole: (targetUid: string, newRole: UserRole) => Promise<void>;
   markAiInteraction: () => void;
   markLabPractice: (labType: 'excel' | 'word' | 'powerpoint' | 'code') => void;
+  toasts: ToastItem[];
+  showToast: (type: ToastType, title: string, message?: string) => void;
+  dismissToast: (id: string) => void;
 }
 
 const LmsContext = createContext<LmsContextValue | null>(null);
@@ -159,9 +258,52 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [leaderboard, setLeaderboard] = useState<PublicProfile[]>([]);
   const [allUsersAdmin, setAllUsersAdmin] = useState<UserProfile[]>([]);
 
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('signup');
+  const pendingCourseRef = useRef<string | null>(null);
+  const activeViewRef = useRef<NavView>(activeView);
+  useEffect(() => {
+    activeViewRef.current = activeView;
+  }, [activeView]);
+
+  const openAuthModal = (tab: AuthModalTab = 'signup') => {
+    setAuthError('');
+    setAuthModalTab(tab);
+    setAuthModalOpen(true);
+  };
+
+  const closeAuthModal = () => {
+    setAuthError('');
+    setAuthModalOpen(false);
+  };
+
   // Local session activity flags for badge evaluation
   const [usedAi, setUsedAi] = useState(false);
   const [practicedLabs, setPracticedLabs] = useState<Record<string, boolean>>({});
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const showToast = (type: ToastType, title: string, message?: string) => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, type, title, message }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  };
+
+  const reportFirestoreActionError = (
+    err: unknown,
+    operationType: OperationType,
+    path: string,
+    title: string,
+    userMsg: string
+  ): never => {
+    showToast('error', title, userMsg);
+    return handleFirestoreError(err, operationType, path);
+  };
 
   useEffect(() => {
     const root = document.documentElement;
@@ -190,68 +332,100 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveUiPrefs({ darkMode, highContrast });
     }
     setCookiePrefsOpen(false);
+    showToast('success', 'Cookie Preferences Saved', 'Your browser storage choices have been updated.');
   };
+
+  const ensureUserFirestoreProfile = useCallback(
+    async (user: User, preferredDifficultyOverride?: DifficultyLevel) => {
+      const displayName = (user.displayName || user.email?.split('@')[0] || 'ManaLearn Learner').slice(0, 100);
+      const email = (user.email || 'learner@manatech.edu').slice(0, 200);
+      const chosenDifficulty = preferredDifficultyOverride || readPendingDifficulty(user.uid);
+
+      if (!user.emailVerified) {
+        setProfile({
+          uid: user.uid,
+          displayName,
+          email,
+          role: 'student',
+          xp: 120,
+          level: 1,
+          streakDays: 1,
+          totalHours: 1.5,
+          preferredDifficulty: chosenDifficulty,
+          accessibilityHighContrast: false,
+          photoURL: user.photoURL || undefined,
+        });
+        return;
+      }
+
+      try {
+        const userRef = doc(db, 'users', user.uid);
+        const snap = await getDoc(userRef);
+        const isBootAdmin =
+          Boolean(BOOTSTRAP_ADMIN_EMAIL) &&
+          user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL &&
+          user.emailVerified;
+
+        if (!snap.exists()) {
+          const initialRole: UserRole = isBootAdmin ? 'admin' : 'student';
+          const batch = writeBatch(db);
+          batch.set(userRef, {
+            uid: user.uid,
+            displayName,
+            email,
+            role: initialRole,
+            xp: 120,
+            level: 1,
+            streakDays: 1,
+            totalHours: 1.5,
+            preferredDifficulty: chosenDifficulty,
+            accessibilityHighContrast: false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'publicProfiles', user.uid), {
+            uid: user.uid,
+            displayName,
+            role: initialRole,
+            xp: 120,
+            level: 1,
+            badgesCount: 0,
+            updatedAt: serverTimestamp(),
+          });
+          const welcomeNotifId = generateSafeId('notif');
+          batch.set(doc(db, 'notifications', welcomeNotifId), {
+            id: welcomeNotifId,
+            userId: user.uid,
+            title: 'Welcome to ManaLearn',
+            message: 'Powered by MANATECH. Explore Microsoft Excel, Python, CodeLab, or ask ManaLearn AI your first question.',
+            type: 'welcome',
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+          await batch.commit();
+          clearPendingDifficulty(user.uid);
+        } else {
+          const data = snap.data() as UserProfile;
+          setHighContrast(Boolean(data.accessibilityHighContrast));
+          clearPendingDifficulty(user.uid);
+        }
+
+        if (activeViewRef.current === 'home') {
+          setActiveView('dashboard');
+        }
+      } catch (err) {
+        console.error('Error initializing user profile:', err);
+      }
+    },
+    []
+  );
 
   // Auth listener
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (user) {
-        try {
-          const userRef = doc(db, 'users', user.uid);
-          const snap = await getDoc(userRef);
-          const isBootAdmin = user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified;
-
-          if (!snap.exists()) {
-            const initialRole: UserRole = isBootAdmin ? 'admin' : 'student';
-            const displayName = (user.displayName || user.email?.split('@')[0] || 'ManaLearn Learner').slice(0, 100);
-            const email = (user.email || 'learner@manatech.edu').slice(0, 200);
-
-            const batch = writeBatch(db);
-            batch.set(userRef, {
-              uid: user.uid,
-              displayName,
-              email,
-              role: initialRole,
-              xp: 120,
-              level: 1,
-              streakDays: 1,
-              totalHours: 1.5,
-              preferredDifficulty: 'beginner',
-              accessibilityHighContrast: false,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-            batch.set(doc(db, 'publicProfiles', user.uid), {
-              uid: user.uid,
-              displayName,
-              role: initialRole,
-              xp: 120,
-              level: 1,
-              badgesCount: 0,
-              updatedAt: serverTimestamp(),
-            });
-            const welcomeNotifId = generateSafeId('notif');
-            batch.set(doc(db, 'notifications', welcomeNotifId), {
-              id: welcomeNotifId,
-              userId: user.uid,
-              title: 'Welcome to ManaLearn',
-              message: 'Powered by MANATECH. Explore Microsoft Excel, Python, CodeLab, or ask ManaLearn AI your first question.',
-              type: 'welcome',
-              read: false,
-              createdAt: serverTimestamp(),
-            });
-            await batch.commit();
-          } else {
-            const data = snap.data() as UserProfile;
-            setHighContrast(Boolean(data.accessibilityHighContrast));
-          }
-          if (activeView === 'home') {
-            setActiveView('dashboard');
-          }
-        } catch (err) {
-          console.error('Error initializing user profile:', err);
-        }
+        await ensureUserFirestoreProfile(user);
       } else {
         setProfile(null);
         setEnrollments([]);
@@ -265,7 +439,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAuthReady(true);
     });
     return () => unsub();
-  }, []);
+  }, [ensureUserFirestoreProfile]);
 
   // Public safe Firestore listeners
   useEffect(() => {
@@ -410,7 +584,6 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
     const uid = firebaseUser.uid;
-    const isAdminEmail = firebaseUser.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL && firebaseUser.emailVerified;
 
     const unsubProfile = onSnapshot(
       doc(db, 'users', uid),
@@ -453,9 +626,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       (err) => handleFirestoreError(err, OperationType.LIST, 'quizAttempts')
     );
 
-    const subQuery = isAdminEmail
-      ? query(collection(db, 'submissions'))
-      : query(collection(db, 'submissions'), where('userId', '==', uid));
+    const subQuery = query(collection(db, 'submissions'), where('userId', '==', uid));
 
     const unsubSub = onSnapshot(
       subQuery,
@@ -515,16 +686,29 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       (err) => handleFirestoreError(err, OperationType.LIST, 'codeSnippets')
     );
 
-    let unsubAdminUsers = () => {};
-    if (isAdminEmail) {
-      unsubAdminUsers = onSnapshot(
-        query(collection(db, 'users')),
-        (snap) => {
-          setAllUsersAdmin(snap.docs.map((d) => d.data() as UserProfile));
-        },
-        (err) => console.warn('Admin users listener notice:', err.message)
-      );
-    }
+    const unsubAdminUsers = onSnapshot(
+      query(collection(db, 'publicProfiles'), where('xp', '>=', 0)),
+      (snap) => {
+        setAllUsersAdmin(
+          snap.docs.map((d) => {
+            const p = d.data() as PublicProfile;
+            return {
+              uid: p.uid,
+              displayName: p.displayName,
+              email: '',
+              role: p.role,
+              xp: p.xp,
+              level: p.level,
+              streakDays: 1,
+              totalHours: 0,
+              preferredDifficulty: 'beginner',
+              accessibilityHighContrast: false,
+            };
+          })
+        );
+      },
+      (err) => console.warn('Directory listener notice:', err.message)
+    );
 
     return () => {
       unsubProfile();
@@ -566,7 +750,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [enrollments, quizAttempts, submissions, profile, practicedLabs, codeSnippets, usedAi]);
 
   const awardXp = async (deltaXp: number, deltaHours = 0) => {
-    if (!firebaseUser || !profile) return;
+    if (!firebaseUser || !firebaseUser.emailVerified || !profile) return;
     const newXp = Math.min((profile.xp || 0) + deltaXp, 10000000);
     const newLevel = Math.max(1, Math.floor(newXp / 250) + 1);
     const newHours = Number(((profile.totalHours || 0) + deltaHours).toFixed(1));
@@ -589,36 +773,264 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const signInWithGoogle = async () => {
+  const requireVerifiedAccountForWrite = (): boolean => {
+    if (!firebaseUser) {
+      openAuthModal('signup');
+      return false;
+    }
+    if (!firebaseUser.emailVerified) {
+      showToast(
+        'info',
+        'Verify Your Email First',
+        'Check your inbox for the verification link, then click Refresh Status to save progress to your profile.'
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const signInWithGoogle = async (): Promise<AuthActionResult> => {
     setAuthError('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      setAuthModalOpen(false);
+      await ensureUserFirestoreProfile(cred.user);
+      if (pendingCourseRef.current) {
+        const courseId = pendingCourseRef.current;
+        pendingCourseRef.current = null;
+        setSelectedCourseId(courseId);
+        const firstLesson = courses.find((c) => c.id === courseId)?.modules[0]?.lessons[0]?.id || 'lesson-1';
+        setSelectedLessonId(firstLesson);
+        setActiveView('course-player');
+      } else if (activeViewRef.current === 'home') {
+        setActiveView('dashboard');
+      }
+      showToast('success', 'Signed In with Google', 'Welcome to ManaLearn.');
+      return { ok: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to complete sign-in.';
+      const msg = mapFirebaseAuthError(err);
       setAuthError(msg);
+      showToast('error', 'Google Sign-In Failed', msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const signUpWithEmail = async (input: SignUpWithEmailInput): Promise<AuthActionResult> => {
+    setAuthError('');
+    const cleanName = input.displayName.trim();
+    const cleanEmail = input.email.trim().toLowerCase();
+    const password = input.password;
+    const preferredDifficulty = input.preferredDifficulty || 'beginner';
+
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      const msg = 'Please enter your full name (2 to 100 characters).';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 200) {
+      const msg = 'Please enter a valid email address.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+    if (password.length < 8 || password.length > 128 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+      const msg = 'Password must be at least 8 characters and include at least one letter and one number.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      savePendingDifficulty(cred.user.uid, preferredDifficulty);
+      await updateProfile(cred.user, { displayName: cleanName });
+      await cred.user.reload();
+      let emailSent = true;
+      try {
+        await sendEmailVerification(cred.user);
+      } catch {
+        emailSent = false;
+      }
+      await ensureUserFirestoreProfile(cred.user, preferredDifficulty);
+
+      if (cred.user.emailVerified) {
+        setAuthModalOpen(false);
+        if (activeViewRef.current === 'home') {
+          setActiveView('dashboard');
+        }
+        showToast('success', 'Account Created', `Welcome to ManaLearn, ${cleanName}.`);
+        return { ok: true, needsVerification: false };
+      }
+
+      showToast(
+        'success',
+        'Account Created',
+        emailSent
+          ? `Verification link sent to ${cleanEmail}. Check your inbox to unlock cloud sync.`
+          : 'Account created. Click Resend Verification Email to verify your address.'
+      );
+      return { ok: true, needsVerification: true };
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err);
+      setAuthError(msg);
+      showToast('error', 'Account Creation Failed', msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const signInWithEmail = async (email: string, password: string): Promise<AuthActionResult> => {
+    setAuthError('');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      const msg = 'Please enter a valid email address.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+    if (!password) {
+      const msg = 'Please enter your password.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+
+    try {
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      await ensureUserFirestoreProfile(cred.user);
+      if (cred.user.emailVerified) {
+        setAuthModalOpen(false);
+        if (pendingCourseRef.current) {
+          const courseId = pendingCourseRef.current;
+          pendingCourseRef.current = null;
+          setSelectedCourseId(courseId);
+          const firstLesson = courses.find((c) => c.id === courseId)?.modules[0]?.lessons[0]?.id || 'lesson-1';
+          setSelectedLessonId(firstLesson);
+          setActiveView('course-player');
+        } else if (activeViewRef.current === 'home') {
+          setActiveView('dashboard');
+        }
+        showToast('success', 'Signed In', 'Welcome back to ManaLearn.');
+        return { ok: true, needsVerification: false };
+      }
+      showToast(
+        'info',
+        'Verify Your Email',
+        'Your account is signed in, but please verify your email to sync progress and certificates.'
+      );
+      return { ok: true, needsVerification: true };
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err);
+      setAuthError(msg);
+      showToast('error', 'Sign-In Failed', msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const sendPasswordReset = async (email: string): Promise<AuthActionResult> => {
+    setAuthError('');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      const msg = 'Please enter a valid email address to reset your password.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      showToast('success', 'Reset Link Sent', `Check ${cleanEmail} for password reset instructions.`);
+      return { ok: true };
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err);
+      setAuthError(msg);
+      showToast('error', 'Reset Failed', msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const resendVerificationEmail = async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    try {
+      await sendEmailVerification(auth.currentUser);
+      showToast('success', 'Verification Email Sent', `Check ${auth.currentUser.email || 'your inbox'} (and spam folder).`);
+      return true;
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err);
+      showToast('error', 'Could Not Resend', msg);
+      return false;
+    }
+  };
+
+  const refreshVerificationStatus = async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const updatedUser = auth.currentUser;
+      setFirebaseUser(updatedUser);
+      if (updatedUser.emailVerified) {
+        await ensureUserFirestoreProfile(updatedUser);
+        setAuthModalOpen(false);
+        if (pendingCourseRef.current) {
+          const courseId = pendingCourseRef.current;
+          pendingCourseRef.current = null;
+          setSelectedCourseId(courseId);
+          const firstLesson = courses.find((c) => c.id === courseId)?.modules[0]?.lessons[0]?.id || 'lesson-1';
+          setSelectedLessonId(firstLesson);
+          setActiveView('course-player');
+        } else if (activeViewRef.current === 'home') {
+          setActiveView('dashboard');
+        }
+        showToast('success', 'Email Verified', 'Your ManaLearn account is now fully verified and synced.');
+        return true;
+      }
+      showToast('info', 'Not Verified Yet', 'Open the verification link in your inbox, then click Refresh Status again.');
+      return false;
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err);
+      showToast('error', 'Refresh Failed', msg);
+      return false;
     }
   };
 
   const signOutUser = async () => {
-    await signOut(auth);
-    setActiveRoleView('student');
-    setActiveView('home');
+    try {
+      if (firebaseUser) clearPendingDifficulty(firebaseUser.uid);
+      pendingCourseRef.current = null;
+      await signOut(auth);
+      setActiveRoleView('student');
+      setActiveView('home');
+      showToast('info', 'Signed Out', 'Your ManaLearn session has ended safely.');
+    } catch {
+      showToast('error', 'Sign-Out Error', 'Unable to sign out right now.');
+    }
   };
 
   const enrollInCourse = async (courseId: string) => {
     if (!firebaseUser) {
-      await signInWithGoogle();
+      pendingCourseRef.current = courseId;
+      openAuthModal('signup');
+      showToast(
+        'info',
+        'Create Account or Sign In',
+        'Create a ManaLearn account from scratch or sign in with Google to start this course.'
+      );
+      return;
+    }
+    const course = courses.find((c) => c.id === courseId);
+    const firstLessonId = course?.modules[0]?.lessons[0]?.id || 'lesson-1';
+    if (!firebaseUser.emailVerified) {
+      setSelectedCourseId(courseId);
+      setSelectedLessonId(firstLessonId);
+      setActiveView('course-player');
+      showToast(
+        'info',
+        'Previewing Course',
+        'Verify your email to save cloud enrollment, earn XP, and claim certificates.'
+      );
       return;
     }
     const existing = enrollments.find((e) => e.courseId === courseId);
     if (existing) {
       setSelectedCourseId(courseId);
-      setSelectedLessonId(existing.lastLessonId || courses.find((c) => c.id === courseId)?.modules[0]?.lessons[0]?.id || '');
+      setSelectedLessonId(existing.lastLessonId || firstLessonId);
       setActiveView('course-player');
       return;
     }
-    const course = courses.find((c) => c.id === courseId);
-    const firstLessonId = course?.modules[0]?.lessons[0]?.id || 'lesson-1';
     const enrollId = `${firebaseUser.uid}_${courseId}`.slice(0, 256);
     try {
       await setDoc(doc(db, 'enrollments', enrollId), {
@@ -637,13 +1049,14 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSelectedLessonId(firstLessonId);
       setActiveView('course-player');
       await awardXp(30, 0);
+      showToast('success', 'Course Enrolled', `Started ${course?.title || 'your new course'} (+30 XP).`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `enrollments/${enrollId}`);
+      reportFirestoreActionError(err, OperationType.CREATE, `enrollments/${enrollId}`, 'Enrollment Failed', 'Could not enroll in this course.');
     }
   };
 
   const toggleLessonComplete = async (courseId: string, lessonId: string) => {
-    if (!firebaseUser) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     const course = courses.find((c) => c.id === courseId);
     const totalLessons = course ? course.modules.reduce((acc, m) => acc + m.lessons.length, 0) : 1;
     let enrollment = enrollments.find((e) => e.courseId === courseId);
@@ -680,17 +1093,25 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (!exists) {
         await awardXp(50, 0.4);
+        showToast(
+          'success',
+          status === 'completed' ? 'Course Completed!' : 'Lesson Completed',
+          status === 'completed' ? '100% finished (+50 XP). Claim your certificate!' : 'Progress saved (+50 XP).'
+        );
+      } else {
+        showToast('info', 'Lesson Updated', 'Lesson marked as incomplete.');
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `enrollments/${enrollId}`);
+      reportFirestoreActionError(err, OperationType.UPDATE, `enrollments/${enrollId}`, 'Progress Update Failed', 'Could not save lesson completion.');
     }
   };
 
   const toggleLessonBookmark = async (courseId: string, lessonId: string) => {
-    if (!firebaseUser) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     const enrollment = enrollments.find((e) => e.courseId === courseId);
     if (!enrollment) return;
-    const next = enrollment.bookmarkedLessons.includes(lessonId)
+    const wasBookmarked = enrollment.bookmarkedLessons.includes(lessonId);
+    const next = wasBookmarked
       ? enrollment.bookmarkedLessons.filter((id) => id !== lessonId)
       : [...enrollment.bookmarkedLessons, lessonId].slice(0, 200);
     try {
@@ -698,13 +1119,14 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         bookmarkedLessons: next,
         updatedAt: serverTimestamp(),
       });
+      showToast('success', wasBookmarked ? 'Bookmark Removed' : 'Lesson Bookmarked');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `enrollments/${enrollment.id}`);
+      reportFirestoreActionError(err, OperationType.UPDATE, `enrollments/${enrollment.id}`, 'Bookmark Failed', 'Could not update lesson bookmark.');
     }
   };
 
   const setLastVisitedLesson = async (courseId: string, lessonId: string) => {
-    if (!firebaseUser) return;
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
     const enrollment = enrollments.find((e) => e.courseId === courseId);
     if (!enrollment || enrollment.lastLessonId === lessonId) return;
     try {
@@ -718,7 +1140,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const saveLessonNote = async (courseId: string, lessonId: string, content: string) => {
-    if (!firebaseUser) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     const noteId = `${firebaseUser.uid}_${lessonId}`.slice(0, 256);
     try {
       await setDoc(doc(db, 'lessonNotes', noteId), {
@@ -729,8 +1151,9 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         content: content.slice(0, 5000),
         updatedAt: serverTimestamp(),
       });
+      showToast('success', 'Study Note Saved', 'Your personal notes are synced.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `lessonNotes/${noteId}`);
+      reportFirestoreActionError(err, OperationType.WRITE, `lessonNotes/${noteId}`, 'Save Failed', 'Could not save your study note.');
     }
   };
 
@@ -752,7 +1175,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     passed: boolean,
     answersCount: number
   ) => {
-    if (!firebaseUser) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     const attemptId = generateSafeId('qa');
     try {
       await setDoc(doc(db, 'quizAttempts', attemptId), {
@@ -766,8 +1189,13 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         completedAt: serverTimestamp(),
       });
       await awardXp(passed ? 100 : 35, 0.3);
+      showToast(
+        passed ? 'success' : 'info',
+        passed ? 'Quiz Passed!' : 'Quiz Recorded',
+        `Score: ${Math.round(scorePercent)}% (+${passed ? 100 : 35} XP).`
+      );
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `quizAttempts/${attemptId}`);
+      reportFirestoreActionError(err, OperationType.CREATE, `quizAttempts/${attemptId}`, 'Quiz Save Failed', 'Could not record your quiz score.');
     }
   };
 
@@ -777,7 +1205,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     content: string,
     attachmentUrl: string
   ) => {
-    if (!firebaseUser || !profile) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser || !profile) return;
     const submissionId = generateSafeId('sub');
     try {
       await setDoc(doc(db, 'submissions', submissionId), {
@@ -795,8 +1223,9 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAt: serverTimestamp(),
       });
       await awardXp(120, 0.8);
+      showToast('success', 'Assignment Submitted', 'Sent for instructor review (+120 XP).');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `submissions/${submissionId}`);
+      reportFirestoreActionError(err, OperationType.CREATE, `submissions/${submissionId}`, 'Submission Failed', 'Could not submit your assignment.');
     }
   };
 
@@ -806,7 +1235,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     grade: number,
     feedback: string
   ) => {
-    if (!firebaseUser) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     try {
       await updateDoc(doc(db, 'submissions', submissionId), {
         status,
@@ -814,13 +1243,14 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         feedback: feedback.slice(0, 2000),
         updatedAt: serverTimestamp(),
       });
+      showToast('success', 'Grading Saved', `Submission marked as ${status}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `submissions/${submissionId}`);
+      reportFirestoreActionError(err, OperationType.UPDATE, `submissions/${submissionId}`, 'Grading Failed', 'Could not save grading feedback.');
     }
   };
 
   const issueCertificate = async (courseId: string, courseTitle: string, instructorName: string) => {
-    if (!firebaseUser || !profile) return null;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser || !profile) return null;
     const existing = certificates.find((c) => c.courseId === courseId);
     if (existing) return existing;
 
@@ -846,6 +1276,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         read: false,
         createdAt: serverTimestamp(),
       });
+      showToast('success', 'Certificate Issued', `Your ${courseTitle} certificate is ready (+250 XP).`);
       return {
         certificateId: certId,
         userId: firebaseUser.uid,
@@ -856,17 +1287,24 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         issuedAtLabel: new Date().toLocaleDateString(),
       };
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `certificates/${certId}`);
+      return reportFirestoreActionError(err, OperationType.CREATE, `certificates/${certId}`, 'Certificate Error', 'Could not issue certificate right now.');
     }
   };
 
   const verifyCertificateById = async (certificateId: string): Promise<CertificateRecord | null> => {
     const clean = certificateId.trim().replace(/[^a-zA-Z0-9_-]/g, '');
-    if (!clean) return null;
+    if (!clean) {
+      showToast('error', 'Invalid Certificate ID', 'Please enter a valid Certificate ID.');
+      return null;
+    }
     try {
       const snap = await getDoc(doc(db, 'certificates', clean));
-      if (!snap.exists()) return null;
+      if (!snap.exists()) {
+        showToast('error', 'Certificate Not Found', 'No verified record matches that Certificate ID.');
+        return null;
+      }
       const data = snap.data();
+      showToast('success', 'Certificate Verified', `Authentic record for ${data.learnerName}.`);
       return {
         certificateId: data.certificateId,
         userId: data.userId,
@@ -877,12 +1315,12 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         issuedAtLabel: data.issuedAt?.toDate ? data.issuedAt.toDate().toLocaleDateString() : 'Verified',
       };
     } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `certificates/${clean}`);
+      return reportFirestoreActionError(err, OperationType.GET, `certificates/${clean}`, 'Verification Failed', 'Could not verify certificate.');
     }
   };
 
   const createDiscussionPost = async (courseId: string, title: string, body: string, category: string) => {
-    if (!firebaseUser || !profile) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser || !profile) return;
     const postId = generateSafeId('post');
     try {
       await setDoc(doc(db, 'discussions', postId), {
@@ -899,13 +1337,14 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAt: serverTimestamp(),
       });
       await awardXp(20, 0);
+      showToast('success', 'Discussion Published', 'Your thread is now live (+20 XP).');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `discussions/${postId}`);
+      reportFirestoreActionError(err, OperationType.CREATE, `discussions/${postId}`, 'Post Failed', 'Could not publish your discussion thread.');
     }
   };
 
   const addDiscussionReply = async (postId: string, body: string) => {
-    if (!firebaseUser || !profile) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser || !profile) return;
     const replyId = generateSafeId('rep');
     const post = discussions.find((d) => d.id === postId);
     try {
@@ -925,8 +1364,9 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       await batch.commit();
       await awardXp(15, 0);
+      showToast('success', 'Reply Posted', 'Your reply was added (+15 XP).');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `discussions/${postId}/replies/${replyId}`);
+      reportFirestoreActionError(err, OperationType.CREATE, `discussions/${postId}/replies/${replyId}`, 'Reply Failed', 'Could not post your reply.');
     }
   };
 
@@ -948,28 +1388,32 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, `discussions/${postId}/replies`);
+      return reportFirestoreActionError(err, OperationType.LIST, `discussions/${postId}/replies`, 'Load Failed', 'Could not load discussion replies.');
     }
   };
 
   const deleteDiscussionPost = async (postId: string) => {
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     try {
       await deleteDoc(doc(db, 'discussions', postId));
+      showToast('info', 'Thread Deleted', 'The discussion post was removed.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `discussions/${postId}`);
+      reportFirestoreActionError(err, OperationType.DELETE, `discussions/${postId}`, 'Delete Failed', 'Could not delete this discussion post.');
     }
   };
 
   const markNotificationRead = async (notificationId: string) => {
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     try {
       await updateDoc(doc(db, 'notifications', notificationId), { read: true });
+      showToast('success', 'Notification Marked Read');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `notifications/${notificationId}`);
+      reportFirestoreActionError(err, OperationType.UPDATE, `notifications/${notificationId}`, 'Update Failed', 'Could not mark notification as read.');
     }
   };
 
   const saveCodeSnippet = async (title: string, language: CodeSnippet['language'], code: string) => {
-    if (!firebaseUser) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     const snippetId = generateSafeId('snip');
     try {
       await setDoc(doc(db, 'codeSnippets', snippetId), {
@@ -982,8 +1426,9 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       setPracticedLabs((prev) => ({ ...prev, code: true }));
       await awardXp(25, 0.2);
+      showToast('success', 'Code Snippet Saved', `"${title}" saved to your CodeLab library (+25 XP).`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `codeSnippets/${snippetId}`);
+      reportFirestoreActionError(err, OperationType.CREATE, `codeSnippets/${snippetId}`, 'Save Failed', 'Could not save code snippet.');
     }
   };
 
@@ -994,7 +1439,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     description: string;
     durationHours: number;
   }) => {
-    if (!firebaseUser || !profile) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser || !profile) return;
     const courseId = generateSafeId('course');
     try {
       await setDoc(doc(db, 'courses', courseId), {
@@ -1010,8 +1455,9 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      showToast('success', 'Course Published', `"${input.title}" is now live in the course library.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `courses/${courseId}`);
+      reportFirestoreActionError(err, OperationType.CREATE, `courses/${courseId}`, 'Course Creation Failed', 'Only instructors or admins can publish courses.');
     }
   };
 
@@ -1022,7 +1468,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     instructions: string;
     dueDate: string;
   }) => {
-    if (!firebaseUser) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     const assignmentId = generateSafeId('assign');
     try {
       await setDoc(doc(db, 'assignments', assignmentId), {
@@ -1035,13 +1481,14 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         instructorId: firebaseUser.uid,
         createdAt: serverTimestamp(),
       });
+      showToast('success', 'Assignment Created', `"${input.title}" added for learners.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `assignments/${assignmentId}`);
+      reportFirestoreActionError(err, OperationType.CREATE, `assignments/${assignmentId}`, 'Assignment Failed', 'Could not create assignment.');
     }
   };
 
   const createAnnouncement = async (title: string, body: string) => {
-    if (!firebaseUser || !profile) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser || !profile) return;
     const announcementId = generateSafeId('ann');
     try {
       await setDoc(doc(db, 'announcements', announcementId), {
@@ -1052,15 +1499,16 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         authorName: profile.displayName.slice(0, 100),
         createdAt: serverTimestamp(),
       });
+      showToast('success', 'Announcement Published', 'Your announcement is visible in Community.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `announcements/${announcementId}`);
+      reportFirestoreActionError(err, OperationType.CREATE, `announcements/${announcementId}`, 'Announcement Failed', 'Could not publish announcement.');
     }
   };
 
   const updateUserProfileSettings = async (
     updates: Partial<Pick<UserProfile, 'displayName' | 'preferredDifficulty' | 'accessibilityHighContrast'>>
   ) => {
-    if (!firebaseUser || !profile) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser || !profile) return;
     try {
       await updateDoc(doc(db, 'users', firebaseUser.uid), {
         ...updates,
@@ -1075,13 +1523,14 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (typeof updates.accessibilityHighContrast === 'boolean') {
         setHighContrast(updates.accessibilityHighContrast);
       }
+      showToast('success', 'Profile Saved', 'Your profile and learning preferences have been updated.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+      reportFirestoreActionError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`, 'Save Failed', 'Could not save profile settings.');
     }
   };
 
   const assignUserRole = async (targetUid: string, newRole: UserRole) => {
-    if (!firebaseUser) return;
+    if (!requireVerifiedAccountForWrite() || !firebaseUser) return;
     try {
       const batch = writeBatch(db);
       batch.update(doc(db, 'users', targetUid), {
@@ -1106,8 +1555,9 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
       await batch.commit();
+      showToast('success', 'Role Updated', `Account role updated to ${newRole}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+      reportFirestoreActionError(err, OperationType.UPDATE, `users/${targetUid}`, 'Role Update Failed', 'Administrator permissions are required to change roles.');
     }
   };
 
@@ -1131,14 +1581,36 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     selectedLessonId,
     setSelectedLessonId,
     darkMode,
-    toggleDarkMode: () => setDarkMode((d) => !d),
+    toggleDarkMode: () => {
+      setDarkMode((d) => {
+        const next = !d;
+        showToast('info', next ? 'Dark Mode Enabled' : 'Light Mode Enabled');
+        return next;
+      });
+    },
     highContrast,
-    toggleHighContrast: () => setHighContrast((c) => !c),
+    toggleHighContrast: () => {
+      setHighContrast((c) => {
+        const next = !c;
+        showToast('info', next ? 'High-Contrast Mode Enabled' : 'High-Contrast Mode Disabled');
+        return next;
+      });
+    },
     globalSearch,
     setGlobalSearch,
+    authModalOpen,
+    authModalTab,
+    openAuthModal,
+    closeAuthModal,
     signInWithGoogle,
+    signUpWithEmail,
+    signInWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshVerificationStatus,
     signOutUser,
     authError,
+    setAuthError,
     courses,
     enrollments,
     quizAttempts,
@@ -1176,6 +1648,9 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     assignUserRole,
     markAiInteraction: () => setUsedAi(true),
     markLabPractice: (labType) => setPracticedLabs((prev) => ({ ...prev, [labType]: true })),
+    toasts,
+    showToast,
+    dismissToast,
   };
 
   return <LmsContext.Provider value={value}>{children}</LmsContext.Provider>;

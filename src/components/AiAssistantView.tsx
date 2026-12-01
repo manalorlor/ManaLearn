@@ -37,7 +37,7 @@ const INITIAL_MESSAGE: ChatMessage = {
 };
 
 export const AiAssistantView: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
-  const { courses, selectedCourseId, selectedLessonId, profile, markAiInteraction } = useLms();
+  const { courses, selectedCourseId, selectedLessonId, profile, markAiInteraction, showToast } = useLms();
   const activeCourse = courses.find((c) => c.id === selectedCourseId);
   const activeLesson = activeCourse?.modules
     .flatMap((m) => m.lessons)
@@ -83,6 +83,10 @@ export const AiAssistantView: React.FC<{ compact?: boolean }> = ({ compact = fal
         const result = String(reader.result || '');
         const base64 = result.split(',')[1] || '';
         setAttachment({ name: file.name, mimeType: file.type, dataBase64: base64 });
+        showToast('success', 'Image Attached', file.name);
+      };
+      reader.onerror = () => {
+        showToast('error', 'Attachment Failed', `Could not read ${file.name}.`);
       };
       reader.readAsDataURL(file);
     } else {
@@ -93,6 +97,10 @@ export const AiAssistantView: React.FC<{ compact?: boolean }> = ({ compact = fal
           mimeType: file.type || 'text/plain',
           textContent: String(reader.result || '').slice(0, 8000),
         });
+        showToast('success', 'File Attached', file.name);
+      };
+      reader.onerror = () => {
+        showToast('error', 'Attachment Failed', `Could not read ${file.name}.`);
       };
       reader.readAsText(file);
     }
@@ -200,6 +208,7 @@ export const AiAssistantView: React.FC<{ compact?: boolean }> = ({ compact = fal
       if (!controller.signal.aborted) {
         setError(errMsg);
         setLastFailedPrompt(text);
+        showToast('error', 'AI Tutor Error', errMsg);
       }
     } finally {
       pacer.stop();

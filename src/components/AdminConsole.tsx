@@ -98,7 +98,7 @@ export const AdminConsole: React.FC<{ initialTab?: 'analytics' | 'users' }> = ({
               <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
                 <tr>
                   <th className="py-2 pr-4">Name</th>
-                  <th className="py-2 pr-4">Email</th>
+                  <th className="py-2 pr-4">Level</th>
                   <th className="py-2 pr-4">XP</th>
                   <th className="py-2">Assigned Role</th>
                 </tr>
@@ -107,13 +107,13 @@ export const AdminConsole: React.FC<{ initialTab?: 'analytics' | 'users' }> = ({
                 {allUsersAdmin.map((u) => (
                   <tr key={u.uid}>
                     <td className="py-3 pr-4 font-medium">{u.displayName}</td>
-                    <td className="py-3 pr-4 text-slate-500">{u.email}</td>
+                    <td className="py-3 pr-4 text-slate-500 tabular-nums">Lv {u.level || 1}</td>
                     <td className="py-3 pr-4 tabular-nums">{u.xp} XP</td>
                     <td className="py-3">
                       <select
                         aria-label={`Role for ${u.displayName}`}
                         value={u.role}
-                        onChange={(e) => assignUserRole(u.uid, e.target.value as UserRole)}
+                        onChange={(e) => void assignUserRole(u.uid, e.target.value as UserRole).catch(() => {})}
                         className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg capitalize"
                       >
                         <option value="student">Student</option>

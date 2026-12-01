@@ -23,7 +23,7 @@ const SAMPLE_SQL_LEARNERS = [
 ];
 
 export const CodeLabView: React.FC = () => {
-  const { firebaseUser, saveCodeSnippet, codeSnippets, markLabPractice, markAiInteraction } = useLms();
+  const { firebaseUser, saveCodeSnippet, codeSnippets, markLabPractice, markAiInteraction, showToast } = useLms();
 
   const [selectedChallengeId, setSelectedChallengeId] = useState(CODELAB_CHALLENGES[0].id);
   const activeChallenge = CODELAB_CHALLENGES.find((c) => c.id === selectedChallengeId) || CODELAB_CHALLENGES[0];
@@ -84,18 +84,27 @@ export const CodeLabView: React.FC = () => {
         const fn = new Function('console', `"use strict";\n${code}`);
         fn(sandboxConsole);
         const textOut = logs.join('\n') || '(Executed with no console output)';
+        const passed = textOut.includes(activeChallenge.validatorKeyword);
         setOutput(textOut);
-        setTestPassed(textOut.includes(activeChallenge.validatorKeyword));
+        setTestPassed(passed);
+        showToast(
+          passed ? 'success' : 'info',
+          passed ? 'Code Executed & Passed' : 'Code Executed',
+          passed ? 'Your JavaScript output passed the check.' : 'Check your output against the expected test.'
+        );
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
         setErrorOutput(errMsg);
         setTestPassed(false);
+        showToast('error', 'JavaScript Execution Error', errMsg);
       }
     } else if (language === 'html' || language === 'css') {
       const docHtml = language === 'css' ? `<style>${code}</style><div class="preview">CSS Preview</div>` : code;
+      const passed = code.includes(activeChallenge.validatorKeyword);
       setHtmlPreview(docHtml);
       setOutput('Rendered inside isolated sandbox preview below.');
-      setTestPassed(code.includes(activeChallenge.validatorKeyword));
+      setTestPassed(passed);
+      showToast(passed ? 'success' : 'info', passed ? 'Preview Updated & Passed' : 'Preview Rendered');
     } else if (language === 'sql') {
       try {
         const upper = code.toUpperCase();
@@ -116,9 +125,16 @@ export const CodeLabView: React.FC = () => {
         setSqlRows(rows);
         setOutput(`Returned ${rows.length} row(s) from in-browser SQL practice table.`);
         setTestPassed(rows.length > 0);
+        showToast(
+          rows.length > 0 ? 'success' : 'info',
+          'SQL Query Executed',
+          `Returned ${rows.length} row(s).`
+        );
       } catch (err) {
-        setErrorOutput(err instanceof Error ? err.message : String(err));
+        const errMsg = err instanceof Error ? err.message : String(err);
+        setErrorOutput(errMsg);
         setTestPassed(false);
+        showToast('error', 'SQL Query Error', errMsg);
       }
     } else if (language === 'scratch') {
       const lines = code.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -145,18 +161,27 @@ export const CodeLabView: React.FC = () => {
         }
       }
       setOutput(trace.join('\n'));
-      setTestPassed(trace.length > 1);
+      const passed = trace.length > 1;
+      setTestPassed(passed);
+      showToast(passed ? 'success' : 'info', 'Scratch Blocks Executed');
     } else {
       // Python: Do not execute unsafe arbitrary Python on the server. Validate structure & prompt AI or sandbox config.
       const hasSyntaxIssue = code.includes('def ') && !code.includes(':');
       if (hasSyntaxIssue) {
-        setErrorOutput('Syntax Check: Function definition is missing a trailing colon (:).');
+        const errMsg = 'Syntax Check: Function definition is missing a trailing colon (:).';
+        setErrorOutput(errMsg);
         setTestPassed(false);
+        showToast('error', 'Python Syntax Error', errMsg);
       } else {
+        const passed = code.includes(activeChallenge.validatorKeyword);
         setOutput(
           'Python Static & Test-Case Check Passed.\nNote: Live server-side Python runtime execution requires an isolated execution sandbox (e.g. Pyodide/Judge0). Use the AI Coding Agent on the right to trace line-by-line output, debug, or review your Python code.'
         );
-        setTestPassed(code.includes(activeChallenge.validatorKeyword));
+        setTestPassed(passed);
+        showToast(
+          passed ? 'success' : 'info',
+          passed ? 'Python Check Passed' : 'Python Check Complete'
+        );
       }
     }
   };
@@ -208,10 +233,13 @@ export const CodeLabView: React.FC = () => {
       );
       pacer.flush();
       markAiInteraction();
+      showToast('success', 'AI Code Review Ready', `${modeToUse} response finished.`);
     } catch (err) {
       pacer.stop();
       if (!controller.signal.aborted) {
-        setAgentError(err instanceof Error ? err.message : 'Unable to contact CodeLab AI.');
+        const msg = err instanceof Error ? err.message : 'Unable to contact CodeLab AI.';
+        setAgentError(msg);
+        showToast('error', 'CodeLab AI Error', msg);
       }
     } finally {
       pacer.stop();
@@ -224,11 +252,16 @@ export const CodeLabView: React.FC = () => {
   const handleSave = async () => {
     if (!firebaseUser) {
       setSaveMsg('Sign in to save snippets');
+      showToast('error', 'Sign In Required', 'Sign in with Google to save code snippets.');
       return;
     }
-    await saveCodeSnippet(activeChallenge.title, language, code);
-    setSaveMsg('Saved to Firestore!');
-    setTimeout(() => setSaveMsg(''), 2500);
+    try {
+      await saveCodeSnippet(activeChallenge.title, language, code);
+      setSaveMsg('Saved to Firestore!');
+      setTimeout(() => setSaveMsg(''), 2500);
+    } catch {
+      // error toast handled in LmsContext
+    }
   };
 
   return (

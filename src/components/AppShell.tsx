@@ -13,10 +13,12 @@ import {
   LayoutDashboard,
   LogIn,
   LogOut,
+  MailCheck,
   Menu,
   MessageSquare,
   Mic,
   Moon,
+  RefreshCw,
   Search,
   Settings,
   Shield,
@@ -42,6 +44,7 @@ interface NavItem {
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     firebaseUser,
+    authReady,
     profile,
     activeRoleView,
     setActiveRoleView,
@@ -54,12 +57,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     globalSearch,
     setGlobalSearch,
     notifications,
-    signInWithGoogle,
+    openAuthModal,
+    resendVerificationEmail,
+    refreshVerificationStatus,
     signOutUser,
     courses,
     setSelectedCourseId,
     setSelectedLessonId,
   } = useLms();
+
+  const displayName = profile?.displayName || firebaseUser?.displayName || 'ManaLearn Learner';
+  const avatarUrl = profile?.photoURL || firebaseUser?.photoURL || undefined;
+  const userInitial = displayName.charAt(0).toUpperCase();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
@@ -243,22 +252,63 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         })}
       </nav>
 
-      <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-        {firebaseUser ? (
-          <button
-            onClick={signOutUser}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
-          </button>
+      <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+        {!authReady ? (
+          <div className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400 text-center">
+            Loading profile...
+          </div>
+        ) : firebaseUser ? (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('profile');
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 p-2.5 rounded-xl border transition-colors text-left ${
+                activeView === 'profile' || activeView === 'settings'
+                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40'
+                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                />
+              ) : (
+                <div className="w-9 h-9 rounded-full bg-blue-700 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
+                  {userInitial}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                  {displayName}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 capitalize truncate tabular-nums">
+                  {userRole} · Lv {profile?.level || 1} · {profile?.xp || 0} XP
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={signOutUser}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
+            </button>
+          </>
         ) : (
           <button
-            onClick={signInWithGoogle}
+            type="button"
+            onClick={() => openAuthModal('signup')}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
           >
             <LogIn className="w-3.5 h-3.5" />
-            <span>Sign In with Google</span>
+            <span>Get Started / Sign In</span>
           </button>
         )}
       </div>
@@ -352,18 +402,70 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </span>
               )}
             </button>
-            {!firebaseUser && (
+            {firebaseUser ? (
               <button
-                onClick={signInWithGoogle}
+                type="button"
+                onClick={() => setActiveView('profile')}
+                aria-label="Open your profile"
+                className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+              >
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 rounded-full object-cover"
+                  />
+                ) : (
+                  <div className="w-7 h-7 rounded-full bg-blue-700 text-white text-xs font-bold flex items-center justify-center">
+                    {userInitial}
+                  </div>
+                )}
+                <span className="hidden sm:inline text-xs font-semibold text-slate-900 dark:text-white max-w-[140px] truncate">
+                  {displayName}
+                </span>
+              </button>
+            ) : authReady ? (
+              <button
+                type="button"
+                onClick={() => openAuthModal('signin')}
                 className="px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0"
               >
                 Sign In
               </button>
-            )}
+            ) : null}
           </div>
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {firebaseUser && !firebaseUser.emailVerified && (
+            <div className="mb-6 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+                <MailCheck className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
+                <div>
+                  <span className="font-semibold">Verify your email ({firebaseUser.email})</span>{' '}
+                  to sync course progress, earn XP, and claim verified certificates.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void resendVerificationEmail()}
+                  className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100/60 dark:hover:bg-amber-900/30 transition-colors"
+                >
+                  Resend Email
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void refreshVerificationStatus()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>I've Verified</span>
+                </button>
+              </div>
+            </div>
+          )}
           {children}
         </main>
 

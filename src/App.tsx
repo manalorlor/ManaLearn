@@ -25,6 +25,8 @@ import { AdminConsole } from './components/AdminConsole';
 import { NotificationsView, ProfileSettingsView } from './components/AccountAndNotifs';
 import { LegalCenterView } from './components/LegalCenterView';
 import { CookieConsentBanner } from './components/CookieConsentBanner';
+import { ToastContainer } from './components/ToastContainer';
+import { AuthModal } from './components/AuthModal';
 
 const MainRouter: React.FC = () => {
   const { activeView, firebaseUser } = useLms();
@@ -60,7 +62,9 @@ const MainRouter: React.FC = () => {
           {activeView === 'admin-users' && <AdminConsole initialTab="users" />}
         </AppShell>
       )}
+      <AuthModal />
       <CookieConsentBanner />
+      <ToastContainer />
     </>
   );
 };

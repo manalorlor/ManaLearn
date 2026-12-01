@@ -12,6 +12,7 @@ export const CertificatesView: React.FC = () => {
     issueCertificate,
     verifyCertificateById,
     firebaseUser,
+    showToast,
   } = useLms();
 
   const [selectedCert, setSelectedCert] = useState<CertificateRecord | null>(null);
@@ -26,12 +27,17 @@ export const CertificatesView: React.FC = () => {
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!verifyInput.trim()) return;
+    if (!verifyInput.trim()) {
+      showToast('error', 'Missing Certificate ID', 'Enter a Certificate ID to verify.');
+      return;
+    }
     setVerifying(true);
     setVerifyResult(null);
     try {
       const found = await verifyCertificateById(verifyInput);
       setVerifyResult(found || 'not-found');
+    } catch {
+      setVerifyResult('not-found');
     } finally {
       setVerifying(false);
     }
@@ -59,8 +65,12 @@ export const CertificatesView: React.FC = () => {
               <button
                 key={course!.id}
                 onClick={async () => {
-                  const cert = await issueCertificate(course!.id, course!.title, course!.instructorName);
-                  if (cert) setSelectedCert(cert);
+                  try {
+                    const cert = await issueCertificate(course!.id, course!.title, course!.instructorName);
+                    if (cert) setSelectedCert(cert);
+                  } catch {
+                    // error toast handled in LmsContext
+                  }
                 }}
                 className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg"
               >

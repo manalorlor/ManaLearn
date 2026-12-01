@@ -3,7 +3,7 @@ import { CheckCircle2, FileUp, Send } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 
 export const AssignmentsView: React.FC = () => {
-  const { assignments, submissions, submitAssignment, firebaseUser, signInWithGoogle, courses } = useLms();
+  const { assignments, submissions, submitAssignment, firebaseUser, authReady, profile, openAuthModal, courses, showToast } = useLms();
 
   const [selectedAssignmentId, setSelectedAssignmentId] = useState(assignments[0]?.id || '');
   const [content, setContent] = useState('');
@@ -14,10 +14,13 @@ export const AssignmentsView: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent, assignmentId: string, courseId: string) => {
     e.preventDefault();
     if (!firebaseUser) {
-      await signInWithGoogle();
+      if (authReady) openAuthModal('signup');
       return;
     }
-    if (!content.trim()) return;
+    if (!content.trim()) {
+      showToast('error', 'Missing Solution', 'Please enter your solution or project notes before submitting.');
+      return;
+    }
     setSubmitting(true);
     setMessage('');
     try {
@@ -25,6 +28,8 @@ export const AssignmentsView: React.FC = () => {
       setContent('');
       setAttachmentUrl('');
       setMessage('Assignment submitted successfully! Your instructor can now review and grade it.');
+    } catch {
+      // error toast handled in LmsContext
     } finally {
       setSubmitting(false);
     }
@@ -162,13 +167,19 @@ export const AssignmentsView: React.FC = () => {
                       </div>
                     </div>
 
+                    {firebaseUser && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Submitting as <span className="font-semibold text-slate-800 dark:text-slate-200">{profile?.displayName || firebaseUser.displayName || 'Learner'}</span>
+                      </p>
+                    )}
+
                     <button
                       type="submit"
-                      disabled={submitting}
+                      disabled={submitting || !authReady}
                       className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg"
                     >
                       <Send className="w-4 h-4" />
-                      <span>{submitting ? 'Submitting...' : 'Submit Assignment'}</span>
+                      <span>{submitting ? 'Submitting...' : !authReady ? 'Checking session...' : firebaseUser ? 'Submit Assignment' : 'Sign In to Submit'}</span>
                     </button>
                   </form>
                 )}

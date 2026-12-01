@@ -53,7 +53,9 @@ function extractReadableError(raw: string): string {
     }
     break;
   }
-  return current;
+  return current
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]');
 }
 
 function classifyAiError(error: unknown, context: string): { status: number; error: string; code: string } {

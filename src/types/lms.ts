@@ -262,3 +262,13 @@ export interface BadgeItem {
   xpReward: number;
   earned: boolean;
 }
+
+export type ToastType = 'success' | 'error' | 'info';
+
+export interface ToastItem {
+  id: string;
+  type: ToastType;
+  title: string;
+  message?: string;
+}
+

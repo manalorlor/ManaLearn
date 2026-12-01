@@ -55,40 +55,52 @@ export const InstructorConsole: React.FC<{ initialTab?: 'overview' | 'builder' |
   const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser) return;
-    await createCustomCourse({
-      title: cTitle,
-      category: cCategory,
-      level: cLevel,
-      description: cDesc,
-      durationHours: cHours,
-    });
-    setCTitle('');
-    setCDesc('');
-    setCourseMsg('Course created and published to the course library!');
+    try {
+      await createCustomCourse({
+        title: cTitle,
+        category: cCategory,
+        level: cLevel,
+        description: cDesc,
+        durationHours: cHours,
+      });
+      setCTitle('');
+      setCDesc('');
+      setCourseMsg('Course created and published to the course library!');
+    } catch {
+      // error toast handled in LmsContext
+    }
   };
 
   const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser) return;
-    await createAssignment({
-      courseId: aCourseId,
-      title: aTitle,
-      type: aType,
-      instructions: aInstr,
-      dueDate: aDue,
-    });
-    setATitle('');
-    setAInstr('');
-    setAssignMsg('Assignment added for learners!');
+    try {
+      await createAssignment({
+        courseId: aCourseId,
+        title: aTitle,
+        type: aType,
+        instructions: aInstr,
+        dueDate: aDue,
+      });
+      setATitle('');
+      setAInstr('');
+      setAssignMsg('Assignment added for learners!');
+    } catch {
+      // error toast handled in LmsContext
+    }
   };
 
   const handleCreateAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser) return;
-    await createAnnouncement(annTitle, annBody);
-    setAnnTitle('');
-    setAnnBody('');
-    setAnnMsg('Announcement posted to Community!');
+    try {
+      await createAnnouncement(annTitle, annBody);
+      setAnnTitle('');
+      setAnnBody('');
+      setAnnMsg('Announcement posted to Community!');
+    } catch {
+      // error toast handled in LmsContext
+    }
   };
 
   return (
@@ -375,14 +387,14 @@ export const InstructorConsole: React.FC<{ initialTab?: 'overview' | 'builder' |
                         className="flex-1 px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg"
                       />
                       <button
-                        onClick={() => gradeSubmission(sub.id, 'graded', draft.grade, draft.feedback)}
+                        onClick={() => void gradeSubmission(sub.id, 'graded', draft.grade, draft.feedback).catch(() => {})}
                         className="inline-flex items-center gap-1 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Mark Graded</span>
                       </button>
                       <button
-                        onClick={() => gradeSubmission(sub.id, 'returned', draft.grade, draft.feedback)}
+                        onClick={() => void gradeSubmission(sub.id, 'returned', draft.grade, draft.feedback).catch(() => {})}
                         className="px-3 py-2 border border-slate-200 dark:border-slate-700 text-xs font-semibold rounded-lg"
                       >
                         Return for Correction

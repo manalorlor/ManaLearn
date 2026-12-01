@@ -1,16 +1,24 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  Award,
   BookOpen,
   ChevronDown,
   ChevronUp,
   Code2,
   Cpu,
   FileSpreadsheet,
+  FileText,
+  GraduationCap,
+  HelpCircle,
+  Layers,
   Mic,
+  Monitor,
   Moon,
+  Presentation,
   Sparkles,
   Sun,
+  Terminal,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import {
@@ -24,7 +32,10 @@ import { useLms } from '../context/LmsContext';
 export const HomePage: React.FC = () => {
   const {
     firebaseUser,
-    signInWithGoogle,
+    authReady,
+    profile,
+    openAuthModal,
+    authModalOpen,
     authError,
     setActiveView,
     openLegal,
@@ -39,12 +50,15 @@ export const HomePage: React.FC = () => {
   const [imgError, setImgError] = useState(false);
 
   const featuredCourses = courses.slice(0, 4);
+  const displayName = profile?.displayName || firebaseUser?.displayName || 'Learner Profile';
+  const avatarUrl = profile?.photoURL || firebaseUser?.photoURL || undefined;
+  const userInitial = displayName.charAt(0).toUpperCase();
 
-  const handleGetStarted = async () => {
+  const handleGetStarted = () => {
     if (firebaseUser) {
       setActiveView('dashboard');
-    } else {
-      await signInWithGoogle();
+    } else if (authReady) {
+      openAuthModal('signup');
     }
   };
 
@@ -79,13 +93,53 @@ export const HomePage: React.FC = () => {
             </a>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              onClick={handleGetStarted}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              {firebaseUser ? 'Open Workspace' : 'Get Started'}
-            </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {firebaseUser ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('profile')}
+                  className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-6 h-6 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="w-6 h-6 rounded-full bg-blue-700 text-white text-xs font-bold flex items-center justify-center">
+                      {userInitial}
+                    </span>
+                  )}
+                  <span className="max-w-[140px] truncate">{displayName}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('dashboard')}
+                  className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  Dashboard
+                </button>
+              </>
+            ) : authReady ? (
+              <button
+                type="button"
+                onClick={handleGetStarted}
+                className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                Get Started
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveView('explore')}
+                className="px-4 py-2 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                Explore Courses
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -105,20 +159,41 @@ export const HomePage: React.FC = () => {
                 ManaLearn, powered by MANATECH, combines structured courses in Microsoft Excel, Word, PowerPoint, programming, and emerging technology with an interactive AI tutor, live CodeLab, Office practice labs, and natural voice guidance.
               </p>
 
-              {authError && (
+              {authError && !authModalOpen && (
                 <div className="mb-5 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">
                   {authError}
                 </div>
               )}
 
               <div className="flex flex-wrap items-center gap-3 mb-6">
-                <button
-                  onClick={handleGetStarted}
-                  className="inline-flex items-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  <span>{firebaseUser ? 'Go to Dashboard' : 'Get Started Free'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                {firebaseUser ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('dashboard')}
+                      className="inline-flex items-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <span>Go to Dashboard</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('profile')}
+                      className="inline-flex items-center gap-2 px-5 py-3 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <span>My Profile</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={authReady ? handleGetStarted : () => setActiveView('explore')}
+                    className="inline-flex items-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>{authReady ? 'Get Started Free' : 'Explore Learning Hub'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   onClick={() => setActiveView('explore')}
                   className="inline-flex items-center gap-2 px-5 py-3 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
@@ -193,43 +268,67 @@ export const HomePage: React.FC = () => {
         <section id="categories" className="bg-white dark:bg-slate-900/50 border-y border-slate-200 dark:border-slate-800 py-16">
           <div className="max-w-7xl mx-auto px-6">
             <div className="max-w-2xl mb-10">
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white mb-2">
-                01. Structured Digital Skill Categories
-              </h2>
+              <div className="flex items-center gap-3 mb-2">
+                <span className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
+                  <Layers className="w-5 h-5" />
+                </span>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                  Structured Digital Skill Categories
+                </h2>
+              </div>
               <p className="text-slate-600 dark:text-slate-300">
                 Organized cleanly from beginner foundations to intermediate workflows and advanced projects.
               </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {CATEGORY_SUMMARIES.map((cat) => (
-                <div
-                  key={cat.category}
-                  className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 mb-2">
-                      {cat.levelRange}
-                    </div>
-                    <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white mb-2">
-                      {cat.category}
-                    </h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-4">
-                      {cat.shortDesc}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                      {cat.topics.join(' · ')}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setActiveView('explore')}
-                    className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 dark:text-blue-400 hover:underline self-start"
+              {CATEGORY_SUMMARIES.map((cat) => {
+                const CategoryIcon =
+                  cat.category === 'Microsoft Excel'
+                    ? FileSpreadsheet
+                    : cat.category === 'Microsoft Word'
+                    ? FileText
+                    : cat.category === 'Microsoft PowerPoint'
+                    ? Presentation
+                    : cat.category === 'Programming and Coding'
+                    ? Code2
+                    : cat.category === 'Computer and Digital Skills'
+                    ? Monitor
+                    : Cpu;
+                return (
+                  <div
+                    key={cat.category}
+                    className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between"
                   >
-                    <span>Browse {cat.category}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className="w-9 h-9 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
+                          <CategoryIcon className="w-4 h-4" />
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          {cat.levelRange}
+                        </span>
+                      </div>
+                      <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white mb-2">
+                        {cat.category}
+                      </h3>
+                      <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-4">
+                        {cat.shortDesc}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                        {cat.topics.join(' · ')}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setActiveView('explore')}
+                      className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 dark:text-blue-400 hover:underline self-start"
+                    >
+                      <span>Browse {cat.category}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -238,9 +337,14 @@ export const HomePage: React.FC = () => {
         <section id="featured" className="max-w-7xl mx-auto px-6 py-16">
           <div className="flex flex-wrap items-end justify-between gap-4 mb-10">
             <div>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white mb-2">
-                02. Featured Courses
-              </h2>
+              <div className="flex items-center gap-3 mb-2">
+                <span className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
+                  <GraduationCap className="w-5 h-5" />
+                </span>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                  Featured Courses
+                </h2>
+              </div>
               <p className="text-slate-600 dark:text-slate-300">
                 Start immediately with modules, downloadable study sheets, quizzes, and capstone projects.
               </p>
@@ -304,9 +408,14 @@ export const HomePage: React.FC = () => {
         <section id="labs" className="bg-white dark:bg-slate-900/50 border-y border-slate-200 dark:border-slate-800 py-16">
           <div className="max-w-7xl mx-auto px-6">
             <div className="max-w-2xl mb-10">
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white mb-2">
-                03. Built-In Practice & AI Learning Environments
-              </h2>
+              <div className="flex items-center gap-3 mb-2">
+                <span className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
+                  <Terminal className="w-5 h-5" />
+                </span>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                  Built-In Practice & AI Learning Environments
+                </h2>
+              </div>
               <p className="text-slate-600 dark:text-slate-300">
                 Every learner gets direct access to hands-on workspaces designed to reinforce real skill mastery.
               </p>
@@ -375,9 +484,14 @@ export const HomePage: React.FC = () => {
         {/* Testimonials (Sample Placeholder Data) */}
         <section className="max-w-7xl mx-auto px-6 py-16">
           <div className="mb-8">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white mb-2">
-              04. Learner Outcomes (Sample Stories)
-            </h2>
+            <div className="flex items-center gap-3 mb-2">
+              <span className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <Award className="w-5 h-5" />
+              </span>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                Learner Outcomes (Sample Stories)
+              </h2>
+            </div>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               Representative learner stories illustrating practical skill progression.
             </p>
@@ -403,9 +517,14 @@ export const HomePage: React.FC = () => {
         {/* FAQ */}
         <section id="faq" className="bg-white dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 py-16">
           <div className="max-w-4xl mx-auto px-6">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white mb-8">
-              05. Frequently Asked Questions
-            </h2>
+            <div className="flex items-center gap-3 mb-8">
+              <span className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <HelpCircle className="w-5 h-5" />
+              </span>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                Frequently Asked Questions
+              </h2>
+            </div>
             <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
               {SAMPLE_FAQS.map((item, idx) => {
                 const isOpen = openFaq === idx;
